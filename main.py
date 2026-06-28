@@ -1,170 +1,105 @@
-from fastapi import FastAPI, HTTPException
-from pydantic import BaseModel
-from typing import Optional
-import sqlite3
+from fastapi import FastAPI, HTTPException, Depends
+from pydantic import BaseModel, ConfigDict
+from typing import Optional, List
+from sqlalchemy.orm import Session
+from contextlib import asynccontextmanager
+
+from app.helper.model import User, Product, get_db, init_db
+
+# ==================== Lifespan (جایگزین on_event) ====================
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    init_db()          # ایجاد جدول‌ها موقع startup
+    yield
+    # اگر چیزی برای shutdown داشتی اینجا بذار
 
 app = FastAPI(
-    title="User Management API"
+    title="User & Product Management API",
+    lifespan=lifespan
 )
 
-# اتصال به دیتابیس
-conn = sqlite3.connect(
-    "users.db",
-    check_same_thread=False
-)
-
-cursor = conn.cursor()
-
-# ساخت جدول
-cursor.execute("""
-CREATE TABLE IF NOT EXISTS users (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    name TEXT NOT NULL,
-    email TEXT NOT NULL,
-    username TEXT NOT NULL
-)
-""")
-
-
-conn.commit()
-
-
-# مدل افزودن کاربر
-class User(BaseModel):
+# ==================== Schemas (نسخه جدید Pydantic) ====================
+class UserBase(BaseModel):
+    username: str
     name: str
     email: str
-    username: str
+    number: Optional[int] = None
 
-# مدل ویرایش کاربر
-class UpdateUser(BaseModel):
-    name: Optional[str] = None
-    email: Optional[str] = None
+    model_config = ConfigDict(from_attributes=True)
 
 
-# افزودن کاربر
-@app.post("/users")
-def create_user(user: User):
-
-    cursor.execute(
-        """
-        INSERT INTO users(name, email, username)
-        VALUES (?, ?, ?)
-        """,
-        (user.name, user.email, user.username)
-    )
-
-    conn.commit()
-
-    return {
-        "message": "کاربر با موفقیت ذخیره شد"
-    }
+class UserCreate(UserBase):
+    pass
 
 
-# نمایش کاربران
-@app.get("/users")
-def get_users(user_id: Optional[int] = None):
+class UserResponse(UserBase):
+    id: int
 
+
+class ProductBase(BaseModel):
+    title: str
+    price: int
+    quantity: int
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ProductCreate(ProductBase):
+    user_id: int
+
+
+class ProductResponse(ProductBase):
+    id: int
+    user_id: int
+
+
+# ==================== User Endpoints ====================
+
+@app.post("/users", response_model=UserResponse)
+def create_user(user: UserCreate, db: Session = Depends(get_db)):
+    existing = db.query(User).filter(
+        (User.username == user.username) | (User.email == user.email)
+    ).first()
+    
+    if existing:
+        raise HTTPException(status_code=400, detail="نام کاربری یا ایمیل قبلاً ثبت شده")
+
+    db_user = User(**user.dict())
+    db.add(db_user)
+    db.commit()
+    db.refresh(db_user)
+    return db_user
+
+
+@app.get("/users", response_model=List[UserResponse])
+@app.get("/users/{user_id}", response_model=UserResponse)
+def get_users(user_id: Optional[int] = None, db: Session = Depends(get_db)):
     if user_id is not None:
-
-        cursor.execute(
-            "SELECT * FROM users WHERE id = ?",
-            (user_id,)
-        )
-
-        row = cursor.fetchone()
-
-        if row is None:
-            raise HTTPException(
-                status_code=404,
-                detail="کاربر پیدا نشد"
-            )
-
-        return {
-            "id": row[0],
-            "name": row[1],
-            "email": row[2],
-            "username": row[3]
-        }
-
-    cursor.execute("SELECT * FROM users")
-
-    rows = cursor.fetchall()
-
-    users = []
-
-    for row in rows:
-        users.append({
-            "id": row[0],
-            "name": row[1],
-            "email": row[2],
-            "username": row[3]
-        })
-
-    return users
+        user = db.query(User).filter(User.id == user_id).first()
+        if not user:
+            raise HTTPException(status_code=404, detail="کاربر پیدا نشد")
+        return user
+    return db.query(User).all()
 
 
-# ویرایش کاربر
-@app.put("/users/{user_id}")
-def update_user(user_id: int, user: UpdateUser):
+# ==================== Product Endpoints ====================
 
-    cursor.execute(
-        "SELECT * FROM users WHERE id = ?",
-        (user_id,)
-    )
+@app.post("/products", response_model=ProductResponse)
+def create_product(product: ProductCreate, db: Session = Depends(get_db)):
+    user = db.query(User).filter(User.id == product.user_id).first()
+    if not user:
+        raise HTTPException(status_code=404, detail="کاربر مورد نظر وجود ندارد")
 
-    current_user = cursor.fetchone()
-
-    if current_user is None:
-        raise HTTPException(
-            status_code=404,
-            detail="کاربر پیدا نشد"
-        )
-
-    new_name = (
-        user.name
-        if user.name is not None
-        else current_user[1]
-    )
-
-    new_email = (
-        user.email
-        if user.email is not None
-        else current_user[2]
-    )
-
-    cursor.execute(
-        """
-        UPDATE users
-        SET name = ?, email = ?
-        WHERE id = ?
-        """,
-        (new_name, new_email, user_id)
-    )
-
-    conn.commit()
-
-    return {
-        "message": "کاربر بروزرسانی شد"
-    }
+    db_product = Product(**product.dict())
+    db.add(db_product)
+    db.commit()
+    db.refresh(db_product)
+    return db_product
 
 
-# حذف کاربر
-@app.delete("/users/{user_id}")
-def delete_user(user_id: int):
-
-    cursor.execute(
-        "DELETE FROM users WHERE id = ?",
-        (user_id,)
-    )
-
-    conn.commit()
-
-    if cursor.rowcount == 0:
-        raise HTTPException(
-            status_code=404,
-            detail="کاربر پیدا نشد"
-        )
-
-    return {
-        "message": "کاربر حذف شد"
-    }
+@app.get("/products", response_model=List[ProductResponse])
+def get_products(user_id: Optional[int] = None, db: Session = Depends(get_db)):
+    query = db.query(Product)
+    if user_id is not None:
+        query = query.filter(Product.user_id == user_id)
+    return query.all()
