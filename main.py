@@ -55,7 +55,7 @@ class ProductResponse(ProductBase):
 
 # ==================== User Endpoints ====================
 
-@app.post("/users", response_model=UserResponse)
+@app.post("/add_users", response_model=UserResponse)
 def create_user(user: UserCreate, db: Session = Depends(get_db)):
     existing = db.query(User).filter(
         (User.username == user.username) | (User.email == user.email)
@@ -71,8 +71,8 @@ def create_user(user: UserCreate, db: Session = Depends(get_db)):
     return db_user
 
 
-@app.get("/users", response_model=List[UserResponse])
-@app.get("/users/{user_id}", response_model=UserResponse)
+
+@app.get("/select_users/{user_id}", response_model=UserResponse)
 def get_users(user_id: Optional[int] = None, db: Session = Depends(get_db)):
     if user_id is not None:
         user = db.query(User).filter(User.id == user_id).first()
@@ -84,7 +84,7 @@ def get_users(user_id: Optional[int] = None, db: Session = Depends(get_db)):
 
 # ==================== Product Endpoints ====================
 
-@app.post("/products", response_model=ProductResponse)
+@app.post("/add_products", response_model=ProductResponse)
 def create_product(product: ProductCreate, db: Session = Depends(get_db)):
     user = db.query(User).filter(User.id == product.user_id).first()
     if not user:
@@ -97,7 +97,7 @@ def create_product(product: ProductCreate, db: Session = Depends(get_db)):
     return db_product
 
 
-@app.get("/products", response_model=List[ProductResponse])
+@app.get("/select_products", response_model=List[ProductResponse])
 def get_products(user_id: Optional[int] = None, db: Session = Depends(get_db)):
     query = db.query(Product)
     if user_id is not None:

@@ -10,7 +10,7 @@ class User(Base):
     username = Column(String, unique=True, nullable=False)
     name = Column(String, nullable=False)
     email = Column(String, unique=True, nullable=False)
-    number = Column(Integer, nullable=True)
+    number = Column(Integer,unique=True, nullable=False)
 
 class Product(Base):
     __tablename__ = 'products'
